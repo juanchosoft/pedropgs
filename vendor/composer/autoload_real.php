@@ -33,6 +33,18 @@ class ComposerAutoloaderInitadf2feaa88d8dc14fc7ad4b5c9c5f328
 
         $loader->register(true);
 
+        $filesToLoad = \Composer\Autoload\ComposerStaticInitadf2feaa88d8dc14fc7ad4b5c9c5f328::$files;
+        $requireFile = \Closure::bind(static function ($fileIdentifier, $file) {
+            if (empty($GLOBALS['__composer_autoload_files'][$fileIdentifier])) {
+                $GLOBALS['__composer_autoload_files'][$fileIdentifier] = true;
+
+                require $file;
+            }
+        }, null, null);
+        foreach ($filesToLoad as $fileIdentifier => $file) {
+            $requireFile($fileIdentifier, $file);
+        }
+
         return $loader;
     }
 }
