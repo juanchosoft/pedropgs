@@ -3,8 +3,6 @@ require './admin/include/generic_classes.php';
 include './admin/classes/Entrada.php';
 include './admin/classes/Salida.php';
 
-date_default_timezone_set('America/Bogota');
-$fecha_actual = date("Y-m-d H:i:s");
 
 // Permissions
 $view   = SessionData::getPermission(33);
@@ -20,6 +18,10 @@ $employeeCc = SessionData::getEmployeeCc();
 $hasEmployee = $employeeCc > 0;
 
 include './admin/classes/EntradaSalida.php';
+$clockTimezone = new DateTimeZone('America/New_York');
+date_default_timezone_set($clockTimezone->getName());
+$serverNow = new DateTimeImmutable('now', $clockTimezone);
+$fecha_actual = $serverNow->format('Y-m-d H:i:s');
 $clockStatus = EntradaSalida::getTodayStatus();
 $btnLabel = (string)($clockStatus['label'] ?? 'Check-in');
 $btnStatus = (string)($clockStatus['status'] ?? 'checkin');
@@ -376,7 +378,6 @@ $btnDisabled = !$hasEmployee;
                           <div class="rt-panel-body">
                             <div class="rt-widget-wrap">
 
-                              <!-- Keep your original widget markup (IDs needed by reloj.js) -->
                               <div class="widget align-center" style="width:100%; margin:0;">
                                 <div class="fecha">
                                   <p id="diaSemana" class="diaSemana"></p>
@@ -424,6 +425,7 @@ $btnDisabled = !$hasEmployee;
                                     </button>
                                   </div>
 
+                                  <p id="rt-location-status" class="hint" role="status" aria-live="polite"></p>
                                   <input readonly="yes" class="campo2a" type="hidden" name="fecha" id="fecha" value="<?= $fecha_actual ?>">
                                   <input readonly="yes" class="coords" type="hidden" name="coords" id="coords" value="">
                                 </div>
@@ -443,10 +445,10 @@ $btnDisabled = !$hasEmployee;
                             <div class="rt-kpis">
                               <div class="rt-kpi">
                                 <div class="k-title">
-                                  Server Timezone
-                                  <span class="k-chip">America/Bogota</span>
+                                  Time Zone
+                                  <span class="k-chip">Orlando, Florida (ET)</span>
                                 </div>
-                                <div class="k-value" id="tzLabel">America/Bogota</div>
+                                <div class="k-value" id="tzLabel">Orlando, Florida (ET)</div>
                               </div>
 
                               <div class="rt-kpi">
@@ -467,10 +469,10 @@ $btnDisabled = !$hasEmployee;
                               <div class="rt-kpi">
                                 <div class="k-title">
                                   Instructions
-                                  <span class="k-chip">1–2 sec</span>
+                                  <span class="k-chip">Up to 15 sec</span>
                                 </div>
                                 <div class="k-value" style="color:#334155;font-weight:800;">
-                                  Touch the button, Do not refresh
+                                  Tap the button and allow precise location access.
                                 </div>
                               </div>
                             </div>
@@ -493,19 +495,129 @@ $btnDisabled = !$hasEmployee;
 
   <?php include './admin/include/gerenic_footer.php'; ?>
   <?php include './admin/include/gerenic_script.php'; ?>
-  <script type="text/javascript" src="./admin/js/reloj.js"></script>
   <script type="text/javascript" src="./admin/js/reloj_entrada_salida.js"></script>
 
   <script>
     window.PGS_HAS_EMPLOYEE = <?php echo $hasEmployee ? 'true' : 'false'; ?>;
     window.PGS_CLOCK_STATUS = <?php echo json_encode($btnStatus); ?>;
-    $(function () {
-      $("#coords").val("");
-      $("#btn-send").on("click", function () {
-        RELOJENTRADASALIDA.validate();
+    (() => {
+      const timezone = 'America/New_York';
+      const serverEpochMs = <?= $serverNow->getTimestamp() * 1000 ?>;
+      const pageStartedAt = performance.now();
+      const button = document.getElementById('btn-send');
+      const coordinates = document.getElementById('coords');
+      const dateField = document.getElementById('fecha');
+      const locationStatus = document.getElementById('rt-location-status');
+      const locationTargetMeters = 10;
+      const locationDeadlineMs = 15000;
+      let locating = false;
+
+      const localTime = new Intl.DateTimeFormat('en-CA', {
+        timeZone: timezone, calendar: 'gregory', numberingSystem: 'latn',
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
       });
-      $("#tzLabel").text("America/Bogota");
-    });
+      const localDate = new Intl.DateTimeFormat('en-US', {
+        timeZone: timezone, weekday: 'long', month: 'long'
+      });
+
+      function getOrlandoTime() {
+        const now = new Date(serverEpochMs + performance.now() - pageStartedAt);
+        const parts = Object.fromEntries(localTime.formatToParts(now).map(({type, value}) => [type, value]));
+        return {
+          now,
+          parts,
+          timestamp: parts.year + '-' + parts.month + '-' + parts.day + ' ' +
+            parts.hour + ':' + parts.minute + ':' + parts.second
+        };
+      }
+
+      function refreshClock() {
+        const {now, parts} = getOrlandoTime();
+        const dateParts = Object.fromEntries(localDate.formatToParts(now).map(({type, value}) => [type, value]));
+        const hour = Number(parts.hour);
+        const clock = {
+          diaSemana: dateParts.weekday, dia: parts.day, mes: dateParts.month, year: parts.year,
+          horas: String(hour % 12 || 12).padStart(2, '0'), minutos: parts.minute,
+          segundos: parts.second, ampm: hour < 12 ? 'AM' : 'PM'
+        };
+        for (const [id, value] of Object.entries(clock)) {
+          document.getElementById(id).textContent = value;
+        }
+      }
+
+      function locate() {
+        return new Promise((resolve, reject) => {
+          const gps = navigator.geolocation;
+          if (!gps || window.isSecureContext === false) {
+            reject(new Error('Open this page over HTTPS to use location.'));
+            return;
+          }
+
+          let best = null;
+          let watchId;
+          let finished = false;
+          const deadline = setTimeout(() => finish(), locationDeadlineMs);
+
+          function finish(message) {
+            if (finished) return;
+            finished = true;
+            clearTimeout(deadline);
+            if (watchId !== undefined) gps.clearWatch(watchId);
+            if (message) reject(new Error(message));
+            else if (best) resolve(best);
+            else reject(new Error('Location unavailable. Turn on precise location and try again.'));
+          }
+
+          try {
+            watchId = gps.watchPosition(({coords}) => {
+              if (finished) return;
+              const {latitude, longitude, accuracy} = coords;
+              if (![latitude, longitude, accuracy].every(Number.isFinite) ||
+                  Math.abs(latitude) > 90 || Math.abs(longitude) > 180 || accuracy <= 0) return;
+
+              if (!best || accuracy < best.accuracy) {
+                best = coords;
+                locationStatus.textContent = 'Improving location… current accuracy ±' + Math.ceil(accuracy) + ' m.';
+              }
+              if (best.accuracy <= locationTargetMeters) finish();
+            }, (error) => {
+              if (error.code === 1) finish('Allow location access and turn on precise location, then try again.');
+            }, {enableHighAccuracy: true, maximumAge: 0, timeout: locationDeadlineMs});
+            if (finished) gps.clearWatch(watchId);
+          } catch {
+            finish('Location could not be started. Check your browser settings and try again.');
+          }
+        });
+      }
+
+      button.addEventListener('click', async () => {
+        if (button.disabled || locating || !window.PGS_HAS_EMPLOYEE) return;
+        locating = true;
+        button.disabled = true;
+        coordinates.value = '';
+        const timeAtTap = getOrlandoTime().timestamp;
+        locationStatus.textContent = 'Getting your precise location…';
+
+        try {
+          const {latitude, longitude, accuracy} = await locate();
+          coordinates.value = latitude + ',' + longitude;
+          dateField.value = timeAtTap;
+          locationStatus.textContent = 'Location captured · estimated accuracy ±' + Math.ceil(accuracy) + ' m.';
+          button.disabled = false;
+          await RELOJENTRADASALIDA.validate();
+        } catch (error) {
+          button.disabled = false;
+          coordinates.value = '';
+          locationStatus.textContent = error.message || 'Could not record attendance. Please try again.';
+        } finally {
+          locating = false;
+        }
+      });
+
+      refreshClock();
+      setInterval(refreshClock, 1000);
+    })();
   </script>
 </body>
 </html>

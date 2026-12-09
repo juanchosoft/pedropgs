@@ -1,4 +1,5 @@
 <?php
+$pgStartedAt = microtime(true);
 // PGS Centrum passkey registration/login endpoint. Session + origin + CSRF checked for every request.
 if (session_status() !== PHP_SESSION_ACTIVE) session_start();
 header('Content-Type: application/json; charset=utf-8');
@@ -8,6 +9,7 @@ require_once __DIR__.'/../classes/DbConection.php';
 require_once __DIR__.'/../classes/Util.php';
 require_once __DIR__.'/../classes/Usuario.php';
 require_once __DIR__.'/../classes/PGSWebAuthn.php';
+require_once __DIR__.'/../classes/PGSPasskeyAccount.php';
 function pg_error(string $message,int $status=400): void {http_response_code($status);echo json_encode(['ok'=>false,'error'=>$message]);exit;}
 function pg_ok(array $data=[]): void {echo json_encode(array_merge(['ok'=>true],$data),JSON_UNESCAPED_SLASHES);exit;}
 function pg_active(): int {return (int)($_SESSION['session_user']['id']??0);}
@@ -65,12 +67,17 @@ try{
   $q->execute([':cred'=>$id,':uid'=>$pending['uid']]);$row=$q->fetch(PDO::FETCH_ASSOC);
   if(!$row||$row['habilitado']!=='yes')pg_error('Passkey is not valid',403);
   $newCount=PGSWebAuthn::assertion(PGSWebAuthn::b64d($r['authenticatorData']),PGSWebAuthn::b64d($r['clientDataJSON']),PGSWebAuthn::b64d($r['signature']),$pending['challenge'],$row['public_key_cose'],(int)$row['sign_count']);
-  $res=Usuario::loginVerifiedPasskey((int)$pending['uid']);if(empty($res['output']['valid']))pg_error('Unable to load user permissions',403);
+  $permissionsStartedAt=microtime(true);
+  $res=PGSPasskeyAccount::loginVerifiedPasskey((int)$pending['uid'], $db, $pdo);
+  if(empty($res['output']['valid']))pg_error('Unable to load user permissions',403);
+  $permissionsMs=(microtime(true)-$permissionsStartedAt)*1000;
   $q=$pdo->prepare("UPDATE $table SET sign_count=:cnt,last_used_at=NOW() WHERE id=:id");$q->execute([':cnt'=>$newCount,':id'=>$row['id']]);
   session_regenerate_id(true);
-  $u=$res['output']['response'][0];$u['permisos']=$res['output']['permisos'];$u['config']=$res['output']['config'];$u['telefono_emergencia']=$res['output']['telefono_emergencia'];$u['unidad']=$res['output']['unidad'];$u['unidades']=$res['output']['unidades'];
+  $u=$res['output']['response'][0];$u['permisos']=$res['output']['permisos'];$u['permission_keys']=$u['permission_keys']??[];$u['role']=$u['role']??null;$u['config']=$res['output']['config'];$u['telefono_emergencia']=$res['output']['telefono_emergencia'];$u['unidad']=$res['output']['unidad'];$u['unidades']=$res['output']['unidades'];
   $_SESSION['session_user']=$u;
-  unset($_SESSION['pgs_webauthn']);
+  unset($_SESSION['pgs_webauthn'], $_SESSION['pgs_passkey_offer']);
+  session_write_close();
+  header(sprintf('Server-Timing: pgs-passkey;dur=%.0F, pgs-permissions;dur=%.0F', (microtime(true)-$pgStartedAt)*1000, $permissionsMs));
   pg_ok(['redirect'=>'main.php']);
  }
 }catch(Throwable $e){error_log('PGS passkey: '.$e->getMessage());pg_error('Passkey request could not be completed. Check the device or server configuration.',400);}

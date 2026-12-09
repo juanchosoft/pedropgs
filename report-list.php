@@ -613,6 +613,105 @@ function pgsPhoto($filename) {
     display:none !important; }
   html body.pgs-nav-open #pgsMobileBackdrop { display:block !important; }
 }
+
+/* After-photo dialog: independent scrollable body, always-visible save actions.
+   Presentation only: the upload form, IDs, camera events and endpoint are unchanged. */
+#myModalAfterPhoto { box-sizing:border-box; }
+#myModalAfterPhoto .modal-dialog {
+  display:flex!important; flex-direction:column!important;
+  height:auto!important; max-height:calc(100vh - 16px)!important;
+  max-height:calc(100dvh - 16px)!important;
+  margin:8px auto!important;
+}
+#myModalAfterPhoto .modal-content {
+  display:flex!important; flex-direction:column!important;
+  width:100%!important; min-height:0!important;
+  max-height:calc(100vh - 16px)!important;
+  max-height:calc(100dvh - 16px)!important;
+  overflow:hidden!important;
+}
+#myModalAfterPhoto #frm_foto {
+  display:flex!important; flex-direction:column!important;
+  min-height:0!important; max-height:inherit!important;
+  margin:0!important;
+}
+#myModalAfterPhoto #frm_foto > .modal-header {flex:0 0 auto!important;min-height:0!important;}
+#myModalAfterPhoto #frm_foto > .modal-body {
+  flex:1 1 auto!important; min-height:0!important;
+  overflow-y:auto!important; overflow-x:hidden!important;
+  -webkit-overflow-scrolling:touch; overscroll-behavior:contain;
+  padding:14px!important;
+}
+#myModalAfterPhoto .modal-body > .col-md-12 {width:100%!important;max-width:100%!important;padding:0!important;}
+#myModalAfterPhoto .modal-body .card {margin:0!important;box-shadow:none!important;border:0!important;}
+#myModalAfterPhoto .modal-body .card-body {padding:10px!important;overflow:visible!important;}
+#myModalAfterPhoto .pgs-native-photo {min-width:0;}
+#myModalAfterPhoto #pgsNativePreview {
+  display:block; width:100%; max-width:100%;
+  max-height:min(28dvh,250px)!important; object-fit:contain;
+  margin:9px auto!important;
+}
+#myModalAfterPhoto #pgsNativePreview[hidden] {display:none!important;}
+#myModalAfterPhoto .pgs-live-camera video {max-height:34dvh!important;}
+#myModalAfterPhoto .pgs-after-save-footer {
+  display:grid!important;grid-template-columns:minmax(0,1fr) auto!important;
+  align-items:center!important;gap:10px!important;
+  flex:0 0 auto!important;position:relative;z-index:5;
+  width:100%!important; min-height:74px!important;
+  margin:0!important;padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px))!important;
+  background:#fff!important;border-top:1px solid #e2e8f0!important;
+  box-shadow:0 -8px 24px rgba(17,24,39,.09)!important;
+}
+#myModalAfterPhoto .pgs-after-save-footer #btn_save {
+  display:flex!important;justify-content:center!important;align-items:center!important;
+  width:100%!important;min-width:0!important;min-height:52px!important;
+  margin:0!important;border-radius:13px!important;
+  color:#fff!important;background:#ce1830!important;
+  border-color:#ce1830!important;font-size:16px!important;font-weight:800!important;
+  text-align:center!important;
+}
+#myModalAfterPhoto .pgs-after-save-footer #btn_save:disabled {opacity:.65!important;cursor:wait;}
+#myModalAfterPhoto .pgs-after-save-footer .pgs-after-cancel {
+  display:inline-flex!important;align-items:center!important;justify-content:center!important;
+  min-height:48px!important;margin:0!important;white-space:nowrap!important;
+}
+@media(max-width:600px){
+ #myModalAfterPhoto .modal-dialog {width:calc(100% - 12px)!important;max-width:720px!important;margin:6px auto!important;max-height:calc(100dvh - 12px)!important;}
+ #myModalAfterPhoto .modal-content {max-height:calc(100dvh - 12px)!important;}
+ #myModalAfterPhoto #frm_foto > .modal-body {padding:8px 10px!important;}
+ #myModalAfterPhoto .modal-body .card-body {padding:6px!important;}
+ #myModalAfterPhoto .pgs-after-save-footer {padding:9px 11px calc(9px + env(safe-area-inset-bottom,0px))!important;gap:8px!important;}
+ #myModalAfterPhoto .pgs-after-save-footer .pgs-after-cancel {font-size:13px!important;padding:9px 12px!important;}
+ #myModalAfterPhoto #pgsNativePreview {max-height:min(26dvh,220px)!important;}
+}
+
+
+/* Live camera preview: bring the viewfinder to the front of the photo form. */
+#myModalAfterPhoto .pgs-live-camera[hidden]{display:none!important}
+#myModalAfterPhoto .pgs-native-photo.pgs-camera-active{display:flex;flex-direction:column;gap:9px}
+#myModalAfterPhoto .pgs-native-photo.pgs-camera-active #pgsLiveCamera{
+  order:-3;display:block!important;width:100%;margin:0!important;padding:8px!important;
+  background:#101828;border-radius:15px;
+}
+#myModalAfterPhoto .pgs-native-photo.pgs-camera-active #pgsCameraStatus{order:-2;margin:0!important;font-size:12px!important}
+#myModalAfterPhoto .pgs-native-photo.pgs-camera-active .pgs-photo-options{order:-1;margin:0!important}
+#myModalAfterPhoto .pgs-native-photo.pgs-camera-active > .pgs-modal-note{display:none!important}
+#myModalAfterPhoto .pgs-native-photo.pgs-camera-active #pgsNativePreview{display:none!important}
+#myModalAfterPhoto .pgs-live-camera video{
+  display:block!important;width:100%!important;height:auto!important;
+  max-height:44dvh!important;aspect-ratio:4/3;object-fit:contain!important;
+  background:#000;border-radius:11px;
+}
+#myModalAfterPhoto .pgs-camera-buttons{display:grid!important;grid-template-columns:minmax(0,1fr) auto!important;gap:8px!important}
+#myModalAfterPhoto .pgs-camera-buttons button{min-height:51px!important;margin:0!important;border-radius:11px!important;white-space:normal}
+#myModalAfterPhoto #pgsCaptureCamera{background:#ce1830!important;color:#fff!important;font-weight:800!important}
+#myModalAfterPhoto #pgsCaptureCamera:disabled{opacity:.6!important}
+@media(max-width:600px){
+ #myModalAfterPhoto .pgs-live-camera video{max-height:39dvh!important}
+ #myModalAfterPhoto .pgs-native-photo.pgs-camera-active .pgs-photo-options{display:none!important}
+ #myModalAfterPhoto .pgs-camera-buttons button{font-size:13px!important;padding:8px 10px!important}
+}
+
 </style></head><body>
 <!-- Sin preloader bloqueante: se evita una pantalla blanca si falla el JavaScript del tema. -->
 <div id="main-wrapper">
@@ -864,7 +963,7 @@ function pgsPhoto($filename) {
                                         <p id="pgsFileDescription" class="text-muted small" aria-live="polite">No photo selected yet.</p>
                                         <div class="pgs-upload-track" id="pgsUploadTrack" hidden><div id="pgsUploadBar"></div></div>
                                         <p id="pgsFormMessage" class="pgs-feedback" role="status" aria-live="polite"></p>
-                                        <button class="btn btn-danger" type="submit" id="btn_save">Save after photo</button>
+
                                     </div>
                                 </div>
 
@@ -872,10 +971,10 @@ function pgsPhoto($filename) {
                         </div>
                     </div>
 
-                    <!-- Modal footer -->
-                    <div class="modal-footer">
-                        <a class="btn btn-outline-dark btn-rounded" href="<?=pgsEsc($pgsCleanUrl)?>">Cancel</a>
-                        <!-- <button type="submit" id="btn_save" class="btn btn-primary btn-rounded">Save</button> -->
+                    <!-- Save stays visible while the camera and preview content scroll. -->
+                    <div class="modal-footer pgs-after-save-footer">
+                        <button class="btn btn-danger" type="submit" id="btn_save">Save after photo</button>
+                        <a class="btn btn-outline-dark btn-rounded pgs-after-cancel" href="<?=pgsEsc($pgsCleanUrl)?>">Cancel</a>
                     </div>
                 </form>
             </div>
@@ -924,6 +1023,7 @@ window.PGSToast = function(text,type,delay){
     if (stream) {stream.getTracks().forEach(t => t.stop());stream=null;}
     video.pause();video.srcObject=null;
     live.hidden=true;capture.disabled=true;start.disabled=false;
+    live.closest('.pgs-native-photo')?.classList.remove('pgs-camera-active');
   }
   async function devices() {
     if (!navigator.mediaDevices?.enumerateDevices) return;
@@ -949,6 +1049,10 @@ window.PGSToast = function(text,type,delay){
       catch (err) {if(list.value && ['OverconstrainedError','NotFoundError'].includes(err.name)) s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});else throw err;}
       if(ticket!==generation){s.getTracks().forEach(t=>t.stop());return;}
       stream=s;video.srcObject=s;live.hidden=false;
+      live.closest('.pgs-native-photo')?.classList.add('pgs-camera-active');
+      // Put the live viewfinder in sight immediately, without scrolling the whole page.
+      const scrollArea=form.querySelector('.modal-body');
+      if(scrollArea)scrollArea.scrollTop=Math.max(0,live.getBoundingClientRect().top-scrollArea.getBoundingClientRect().top+scrollArea.scrollTop-8);
       await video.play();capture.disabled=false;
       const current=s.getVideoTracks()[0];message('Camera active: '+(current?.label||'Camera')+' — ready to capture.',false);
       await devices();
@@ -968,6 +1072,8 @@ window.PGSToast = function(text,type,delay){
     selected=file;objectUrl=URL.createObjectURL(file);preview.src=objectUrl;preview.hidden=false;
     filename.textContent='Photo ready: '+(file.name||'camera-photo.jpg')+' ('+Math.round(file.size/1024)+' KB)';
     message('Photo captured. You can now save it.',false);
+    const scrollArea=form.querySelector('.modal-body');
+    if(scrollArea) requestAnimationFrame(()=>{scrollArea.scrollTop=Math.max(0,preview.getBoundingClientRect().top-scrollArea.getBoundingClientRect().top+scrollArea.scrollTop-16);});
   }
   start.addEventListener('click', openCamera);
   list.addEventListener('change',()=>{if(stream)openCamera();});

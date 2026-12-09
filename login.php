@@ -2,88 +2,94 @@
 if (session_status() !== PHP_SESSION_ACTIVE) {
   session_start();
 }
-$mensaje = '';
-$pgsAjaxLogin = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_SERVER['HTTP_X_PGS_LOGIN'] ?? '') === '1';
-function pgsLoginJson($ok, $message = '', $redirect = '') {
-  header('Content-Type: application/json; charset=utf-8');
-  header('X-Content-Type-Options: nosniff');
-  header('Cache-Control: no-store');
-  echo json_encode(['success' => (bool)$ok, 'message' => (string)$message, 'redirect' => (string)$redirect], JSON_UNESCAPED_SLASHES);
-  exit;
-}
+
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
+header('Permissions-Policy: publickey-credentials-get=(), publickey-credentials-create=()');
+
+$mensaje = '';
+$nickname = '';
+$isPost = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST';
+$pgsAjaxLogin = $isPost && ($_SERVER['HTTP_X_PGS_LOGIN'] ?? '') === '1';
+
+function pgsLoginJson(bool $ok, string $message = '', string $redirect = ''): void
+{
+  header('Content-Type: application/json; charset=utf-8');
+  header('X-Content-Type-Options: nosniff');
+  echo json_encode(['success' => $ok, 'message' => $message, 'redirect' => $redirect], JSON_UNESCAPED_SLASHES);
+  exit;
+}
+
+function pgsOpenDashboard(bool $ajaxLogin): void
+{
+  unset($_SESSION['pgs_passkey_offer']);
+  session_write_close();
+
+  if ($ajaxLogin) {
+    pgsLoginJson(true, '', 'main.php');
+  }
+
+  header('Location: main.php', true, 303);
+  exit;
+}
 
 include './admin/classes/SessionData.php';
 include './admin/classes/DbConection.php';
 include './admin/classes/Util.php';
 include './admin/classes/Usuario.php';
+require_once __DIR__ . '/admin/classes/PgsRememberSession.php';
+
+PgsRememberSession::resume(!$isPost);
 
 if (isset($_SESSION['session_user'])) {
-  // Authenticated users may return after a mobile navigation interruption.
-  $next = !empty($_SESSION['pgs_passkey_offer']) ? 'passkeys_setup.php' : 'main.php';
-  session_write_close();
-  header('Location: ' . $next, true, 303);
-  exit;
-} else {
-  $rqst = $_POST;
-  $op = isset($rqst['op']) ? $rqst['op'] : '';
-  if ($_SERVER['REQUEST_METHOD'] === 'POST' && hash_equals('pms_usrlogin', (string)$op)) {
-    if (!isset($_POST['login_csrf'], $_SESSION['login_csrf']) || !hash_equals((string)$_SESSION['login_csrf'], (string)$_POST['login_csrf'])) {
-      http_response_code(403);
-      $mensaje = 'Your session expired. Refresh the page and try again.';
-      if ($pgsAjaxLogin) pgsLoginJson(false, $mensaje);
-    } else {
-    $nickname = isset($rqst['nickname']) ? $rqst['nickname'] : '';
-    $hashpass = isset($rqst['hashpass']) ? $rqst['hashpass'] : '';
+  pgsOpenDashboard($pgsAjaxLogin);
+}
 
-    if ($nickname != "" && $hashpass != "") {
-      $hashpass = md5($hashpass);
-      $arr = array('nickname' => $nickname, 'hashpass' => $hashpass);
-      $res = Usuario::login($arr);
-      $isvalid = $res['output']['valid'];
-      if ($isvalid) {
-        session_regenerate_id(true);
-        $_SESSION['session_user'] = $res['output']['response'][0];
-        $_SESSION['session_user']['permisos'] = $res['output']['permisos'];
-        $_SESSION['session_user']['permission_keys'] = isset($res['output']['response'][0]['permission_keys'])
-            ? $res['output']['response'][0]['permission_keys']
-            : [];
-        $_SESSION['session_user']['role'] = isset($res['output']['response'][0]['role'])
-            ? $res['output']['response'][0]['role']
-            : null;
-        $_SESSION['session_user']['config'] = $res['output']['config'];
-        $_SESSION['session_user']['telefono_emergencia'] = $res['output']['telefono_emergencia'];
-        $_SESSION['session_user']['unidad'] = $res['output']['unidad'];
-        $_SESSION['session_user']['unidades'] = isset($res['output']['unidades']) ? $res['output']['unidades'] : [];
-        // Flush the authenticated session before navigating: prevents mobile requests waiting on the PHP session lock.
-        $_SESSION['pgs_passkey_offer'] = true;
-        session_write_close();
-        if ($pgsAjaxLogin) pgsLoginJson(true, '', 'passkeys_setup.php');
-        header('Location: passkeys_setup.php', true, 303);
-        exit;
-      } else {
-        $mensaje = (string)($res['output']['response']['content'] ?? 'Incorrect username or password.');
-        if ($pgsAjaxLogin) pgsLoginJson(false, $mensaje);
+if ($isPost && ($_POST['op'] ?? '') === 'pms_usrlogin') {
+  $nickname = is_string($_POST['nickname'] ?? null) ? $_POST['nickname'] : '';
+  $password = is_string($_POST['hashpass'] ?? null) ? $_POST['hashpass'] : '';
+  $csrf = $_POST['login_csrf'] ?? null;
+
+  if (!is_string($csrf) || empty($_SESSION['login_csrf']) || !hash_equals($_SESSION['login_csrf'], $csrf)) {
+    http_response_code(403);
+    $mensaje = 'Your session expired. Refresh the page and try again.';
+  } elseif ($nickname === '' || $password === '') {
+    $mensaje = 'Username and password are required.';
+  } else {
+    $res = Usuario::login(['nickname' => $nickname, 'hashpass' => md5($password)]);
+    $output = $res['output'];
+
+    if ($output['valid']) {
+      session_regenerate_id(true);
+      PgsRememberSession::forget();
+      PgsRememberSession::setUser($output);
+      if (($_POST['remember_session'] ?? '') === '1') {
+        PgsRememberSession::remember($output['response'][0]);
       }
-    } else {
-      $mensaje = 'Username and password are required.';
-      if ($pgsAjaxLogin) pgsLoginJson(false, $mensaje);
+
+      pgsOpenDashboard($pgsAjaxLogin);
     }
-    }
+
+    $mensaje = (string) ($output['response']['content'] ?? 'Incorrect username or password.');
+  }
+
+  if ($pgsAjaxLogin) {
+    pgsLoginJson(false, $mensaje);
   }
 }
+
 if (empty($_SESSION['login_csrf'])) {
   $_SESSION['login_csrf'] = bin2hex(random_bytes(32));
 }
 ?>
 <!DOCTYPE html>
-<html lang="en" class="h-100">
-
+<html lang="en">
 <head>
-  <?php include './admin/include/generic_head.php'; ?>
-
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>PGS CENTRUM ADMINISTRATIVE TOOL</title>
+  <link rel="apple-touch-icon" sizes="76x76" href="assets/img/apple-icon.png">
+  <link rel="icon" type="image/png" href="assets/img/favicon.png">
 
   <style>
     :root{
@@ -103,7 +109,12 @@ if (empty($_SESSION['login_csrf'])) {
       --radius: 18px;
     }
 
+    *, *::before, *::after { box-sizing: border-box; }
+
     body{
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      line-height: 1.5;
       background: radial-gradient(1200px 600px at 15% 10%, rgba(46,88,168,.45), transparent 60%),
                   radial-gradient(900px 500px at 85% 20%, rgba(32,66,127,.45), transparent 55%),
                   radial-gradient(900px 700px at 60% 95%, rgba(19,43,82,.55), transparent 60%),
@@ -112,7 +123,14 @@ if (empty($_SESSION['login_csrf'])) {
       min-height: 100vh;
     }
 
-    /* Fix for old template wrappers */
+    button, input { font: inherit; }
+    button { cursor: pointer; }
+    button:focus-visible, input[type="checkbox"]:focus-visible {
+      outline: 2px solid #a1beff;
+      outline-offset: 3px;
+    }
+    [hidden] { display: none !important; }
+
     .authincation{
       min-height: 100vh;
       display:flex;
@@ -122,7 +140,13 @@ if (empty($_SESSION['login_csrf'])) {
     .saas-wrap{
       position: relative;
       width: 100%;
-      padding: 24px 0;
+      max-width: 950px;
+      margin-inline: auto;
+      padding: 24px 12px;
+    }
+
+    @media (min-width: 576px) and (max-width: 991.98px) {
+      .saas-wrap { max-width: 720px; }
     }
 
     .saas-card{
@@ -132,8 +156,6 @@ if (empty($_SESSION['login_csrf'])) {
       border: 1px solid var(--stroke);
       box-shadow: var(--shadow);
       overflow: hidden;
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
     }
 
     .saas-card::before{
@@ -144,7 +166,6 @@ if (empty($_SESSION['login_csrf'])) {
                   radial-gradient(700px 260px at 90% 10%, rgba(32,66,127,.35), transparent 55%),
                   radial-gradient(700px 320px at 60% 110%, rgba(255,255,255,.08), transparent 55%);
       pointer-events:none;
-      filter: blur(0px);
     }
 
     .saas-grid{
@@ -258,6 +279,7 @@ if (empty($_SESSION['login_csrf'])) {
     }
 
     .logo-wrap img{
+      display: block;
       width: 190px;
       max-width: 70vw;
       height: auto;
@@ -278,7 +300,11 @@ if (empty($_SESSION['login_csrf'])) {
       margin: 0 0 18px;
     }
 
+    .form-group { margin-bottom: 12px; }
+    .form-group:first-of-type { margin-bottom: 16px; }
+
     .form-label{
+      display: inline-block;
       font-weight: 700;
       font-size: 12px;
       color: rgba(255,255,255,.80);
@@ -348,8 +374,10 @@ if (empty($_SESSION['login_csrf'])) {
     }
 
     .remember input{
+      flex: none;
       width: 18px;
       height: 18px;
+      margin: 0;
       accent-color: var(--brand-2);
       cursor:pointer;
     }
@@ -433,7 +461,6 @@ if (empty($_SESSION['login_csrf'])) {
     .mini-footer a:hover{ color: rgba(255,255,255,.95); border-bottom-color: rgba(255,255,255,.55); }
 
     .secure-hint { margin-top:15px; padding:11px 12px; border:1px solid rgba(255,255,255,.12); background:rgba(255,255,255,.045); border-radius:12px; color:var(--muted); font-size:12px; line-height:1.55; }
-    .secure-hint strong { display:block; font-weight:600; color:rgba(255,255,255,.8); }
     .secure-hint-icon { margin-right:4px; }
     .saas-input { font-size:16px; min-height:48px; }
     .btn-saas { min-height:49px; touch-action: manipulation; }
@@ -442,7 +469,7 @@ if (empty($_SESSION['login_csrf'])) {
     @media (max-width:575.98px) {
       body { min-height:100dvh; }
       .authincation { min-height:100dvh; align-items:center; }
-      .saas-wrap { padding:14px 0 calc(14px + env(safe-area-inset-bottom)); }
+      .saas-wrap { padding:14px 12px calc(14px + env(safe-area-inset-bottom)); }
       .saas-card { border-radius:19px; }
       .saas-form { padding:25px 20px 22px; }
       .logo-wrap img { width:155px; }
@@ -453,24 +480,14 @@ if (empty($_SESSION['login_csrf'])) {
     }
     @media (prefers-reduced-motion: reduce) { .spinner { animation:none; } * { transition:none !important; } }
 
-    /* make template default card not fight */
-    .authincation-content{
-      background: transparent !important;
-      box-shadow: none !important;
-      border: 0 !important;
-      padding: 0 !important;
-    }
-    .auth-form{ padding:0 !important; }
   </style>
 </head>
 
-<body class="h-100">
-  <div class="authincation h-100">
-    <div class="container saas-wrap">
-      <div class="row justify-content-center align-items-center">
-        <div class="col-xl-10 col-lg-11 col-md-12">
-          <div class="saas-card">
-            <div class="saas-grid">
+<body>
+  <main class="authincation">
+    <div class="saas-wrap">
+      <div class="saas-card">
+        <div class="saas-grid">
 
               <!-- LEFT / BRAND SIDE -->
              <div class="saas-side">
@@ -530,7 +547,10 @@ if (empty($_SESSION['login_csrf'])) {
               <!-- RIGHT / FORM -->
               <div class="saas-form">
                 <div class="logo-wrap">
-                  <img src="assets/img/logo1a.png" alt="pgscentrum" />
+                  <picture>
+                    <source type="image/webp" srcset="assets/img/logo1a-login.webp">
+                    <img src="assets/img/logo1a.png" width="658" height="255" fetchpriority="high" alt="PGS Centrum">
+                  </picture>
                 </div>
 
                 <div class="headline">Welcome back</div>
@@ -540,7 +560,7 @@ if (empty($_SESSION['login_csrf'])) {
                   <input type="hidden" id="op" name="op" value="pms_usrlogin">
                   <input type="hidden" name="login_csrf" value="<?php echo htmlspecialchars($_SESSION['login_csrf'], ENT_QUOTES, 'UTF-8'); ?>">
 
-                  <div class="form-group mb-3">
+                  <div class="form-group">
                     <label class="form-label" for="nickname">User</label>
                     <div class="input-wrap">
                       <input
@@ -550,13 +570,13 @@ if (empty($_SESSION['login_csrf'])) {
                         class="saas-input"
                         placeholder="Type your username"
                         required
-                        autocomplete="username webauthn" autocapitalize="none" spellcheck="false" inputmode="text" enterkeyhint="next"
-                        value="<?php echo isset($_POST['nickname']) ? htmlspecialchars((string)$_POST['nickname']) : ''; ?>"
+                        autocomplete="username" autocapitalize="none" spellcheck="false" inputmode="text" enterkeyhint="next"
+                        value="<?php echo htmlspecialchars($nickname, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); ?>"
                       />
                     </div>
                   </div>
 
-                  <div class="form-group mb-2">
+                  <div class="form-group">
                     <label class="form-label" for="hashpass">Password</label>
                     <div class="input-wrap">
                       <input
@@ -566,9 +586,9 @@ if (empty($_SESSION['login_csrf'])) {
                         class="saas-input"
                         placeholder="Type your password"
                         required
-                        autocomplete="current-password" enterkeyhint="go"
+                        autocomplete="current-password" autocapitalize="none" spellcheck="false" enterkeyhint="go"
                       />
-                      <button type="button" class="icon-btn" id="togglePass" aria-label="Show/Hide password" title="Show/Hide">
+                      <button type="button" class="icon-btn" id="togglePass" aria-label="Show password" title="Show password" aria-pressed="false">
                         <!-- simple eye icon (inline svg) -->
                         <svg id="eyeIcon" width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                           <path d="M2 12C2 12 5.5 5 12 5C18.5 5 22 12 22 12C22 12 18.5 19 12 19C5.5 19 2 12 2 12Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -583,10 +603,10 @@ if (empty($_SESSION['login_csrf'])) {
                       <input type="checkbox" id="basic_checkbox_1" name="remember_username" checked>
                       Remember my username
                     </label>
-
-                    <div style="color:rgba(255,255,255,.55);font-size:12px;">
-                      Use saved passwords for quicker sign-in
-                    </div>
+                    <label class="remember" for="remember_session">
+                      <input type="checkbox" id="remember_session" name="remember_session" value="1"<?php echo (($_POST['remember_session'] ?? '') === '1') ? ' checked' : ''; ?>>
+                      Keep me signed in on this device
+                    </label>
                   </div>
 
                   <button id="btnLogin" type="submit" class="btn-saas">
@@ -594,8 +614,6 @@ if (empty($_SESSION['login_csrf'])) {
                     <span class="btn-loading"><span class="spinner"></span> Signing in...</span>
                   </button>
 
-                  <button id="pgsPasskeyLogin" type="button" class="btn-saas" style="margin-top:11px;background:#203858;border:1px solid rgba(255,255,255,.20)">🔐 Sign in with fingerprint / Face ID</button>
-                  <p id="pgsPasskeyError" role="alert" style="color:#ffbdc8;font-size:13px;margin-top:9px" hidden></p>
                   <div id="pgsLoginStatus" role="status" aria-live="polite" class="alert-saas" hidden></div>
 
                   <?php if (!empty($mensaje)) { ?>
@@ -606,8 +624,7 @@ if (empty($_SESSION['login_csrf'])) {
 
                   <div class="secure-hint" aria-live="polite">
                     <span class="secure-hint-icon" aria-hidden="true">&#128274;</span>
-                    Your phone can unlock saved credentials with fingerprint, face recognition or PIN when supported.
-                    <strong>To enable biometric sign-in, first log in with your password and register a Passkey.</strong>
+                    <span id="passwordHelp">Use your password manager to save and fill in your password.</span>
                   </div>
 
                   <div class="mini-footer">
@@ -616,137 +633,153 @@ if (empty($_SESSION['login_csrf'])) {
                 </form>
               </div>
 
-            </div>
-          </div>
-
         </div>
       </div>
     </div>
-  </div>
-
-  <!-- Script -->
-  <!-- Login uses native JavaScript; omit heavy dashboard scripts on this screen. -->
-  <!-- Script -->
+  </main>
 
   <script>
     (function () {
       'use strict';
+
       const form = document.getElementById('loginForm');
-      const btn = document.getElementById('btnLogin');
-      const btnText = btn.querySelector('.btn-text');
-      const btnLoading = btn.querySelector('.btn-loading');
+      const button = document.getElementById('btnLogin');
+      const buttonText = button.querySelector('.btn-text');
+      const buttonLoading = button.querySelector('.btn-loading');
+      const status = document.getElementById('pgsLoginStatus');
       const nickname = document.getElementById('nickname');
-      const pass = document.getElementById('hashpass');
+      const password = document.getElementById('hashpass');
       const remember = document.getElementById('basic_checkbox_1');
       const toggle = document.getElementById('togglePass');
-      const storeKey = 'pgscentrum.remembered_username.v1';
+      const usernameKey = 'pgscentrum.remembered_username.v1';
       const rememberKey = 'pgscentrum.remember_username_enabled.v1';
 
+      const ua = navigator.userAgent;
+      const webToApp = /App-WebView \((android|ios)\)/i.exec(ua);
+      const webToAppPlatform = webToApp ? webToApp[1].toLowerCase() : '';
+      const isAndroid = webToAppPlatform === 'android' || /Android/i.test(ua);
+      const appleMobileWebView = /iPhone|iPad|iPod/.test(ua) && /AppleWebKit/.test(ua) && !/Safari/.test(ua);
+      const isAppleApp = webToAppPlatform === 'ios' || appleMobileWebView;
+      const installedApp = navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+      const useAppRequest = typeof window.fetch === 'function' && (isAppleApp || (installedApp && !isAndroid));
+
+      if (isAppleApp) {
+        document.getElementById('passwordHelp').textContent = 'Save your PGS password in Safari first. Use Passwords on your keyboard to fill it in here.';
+      }
+
+      function rememberUsername() {
+        try {
+          localStorage.setItem(rememberKey, String(remember.checked));
+          if (remember.checked) {
+            localStorage.setItem(usernameKey, nickname.value.trim());
+          } else {
+            localStorage.removeItem(usernameKey);
+          }
+        } catch (_) { /* Storage may be unavailable in private mode. */ }
+      }
+
       try {
-        const setting = localStorage.getItem(rememberKey);
-        remember.checked = setting !== 'false';
+        remember.checked = localStorage.getItem(rememberKey) !== 'false';
         if (remember.checked && !nickname.value) {
-          nickname.value = localStorage.getItem(storeKey) || '';
+          nickname.value = localStorage.getItem(usernameKey) || '';
         }
-      } catch (_) { /* Private mode or blocked storage: browser autofill still works. */ }
+      } catch (_) { /* Browser autofill also works with storage disabled. */ }
+
+      function showPassword(show) {
+        password.type = show ? 'text' : 'password';
+        const label = show ? 'Hide password' : 'Show password';
+        toggle.setAttribute('aria-label', label);
+        toggle.setAttribute('aria-pressed', String(show));
+        toggle.title = label;
+      }
 
       toggle.addEventListener('click', function () {
-        const reveal = pass.type === 'password';
-        pass.type = reveal ? 'text' : 'password';
-        toggle.setAttribute('aria-label', reveal ? 'Hide password' : 'Show password');
+        showPassword(password.type === 'password');
       });
+      remember.addEventListener('change', rememberUsername);
 
-      remember.addEventListener('change', function () {
-        try {
-          localStorage.setItem(rememberKey, remember.checked ? 'true' : 'false');
-          if (!remember.checked) localStorage.removeItem(storeKey);
-        } catch (_) {}
-      });
+      function setLoading(loading) {
+        button.disabled = loading;
+        buttonText.style.display = loading ? 'none' : '';
+        buttonLoading.style.display = loading ? 'inline-flex' : 'none';
+      }
 
-      form.addEventListener('submit', async function (event) {
-        event.preventDefault();
-        if (!form.checkValidity()) { form.reportValidity(); return; }
-        if (btn.disabled) return;
+      function openDashboard() {
+        password.value = '';
         try {
-          if (remember.checked) {
-            localStorage.setItem(storeKey, nickname.value.trim());
-            localStorage.setItem(rememberKey, 'true');
-          } else {
-            localStorage.removeItem(storeKey);
-            localStorage.setItem(rememberKey, 'false');
-          }
-        } catch (_) {}
-        const status = document.getElementById('pgsLoginStatus');
-        const showStatus = (message) => {
-          if (status) {status.hidden = false; status.textContent = message;}
-        };
-        if (status) status.hidden = true;
-        btn.disabled = true;
-        btnText.style.display = 'none';
-        btnLoading.style.display = 'inline-flex';
-        let moving = false;
-        const go = (path) => {
-          moving = true;
-          window.location.assign(path === 'passkeys_setup.php' ? 'passkeys_setup.php' : 'main.php');
-        };
-        // One AJAX request avoids mobile WebView getting stuck on the previous
-        // page during a native form POST + HTTP 303 redirect.
-        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timeout = ctrl ? setTimeout(() => ctrl.abort(), 16000) : null;
+          sessionStorage.setItem('pgscentrum.app-unlocked', '1');
+          sessionStorage.setItem('pgscentrum.app-sign-in-at', String(Date.now()));
+        } catch (_) { /* The authenticated PHP session is already available. */ }
+        window.location.replace('main.php');
+      }
+
+      async function signInInApp() {
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        const timeout = controller ? setTimeout(() => controller.abort(), 16000) : null;
+
         try {
-          const response = await fetch('login.php', {
+          const response = await fetch(form.action, {
             method: 'POST',
             credentials: 'same-origin',
             cache: 'no-store',
-            headers: {'X-PGS-Login':'1', 'Accept':'application/json'},
+            headers: {'X-PGS-Login': '1', 'Accept': 'application/json'},
             body: new FormData(form),
-            ...(ctrl ? {signal: ctrl.signal} : {})
+            ...(controller ? {signal: controller.signal} : {})
           });
+
           const result = await response.json();
           if (result.success === true) {
-            pass.value = '';
-            showStatus('Sign-in successful. Opening your account...');
-            go(result.redirect);
+            openDashboard();
             return;
           }
-          showStatus(result.message || 'Unable to sign in. Check your credentials.');
+
+          status.textContent = result.message || 'Unable to sign in. Check your credentials.';
         } catch (_) {
-          // A network interruption can happen AFTER PHP committed a valid session.
-          // Check server-side session once before telling the user to retry.
+          // A connection interruption may occur after PHP has saved the session.
           try {
-            const response = await fetch('auth_status.php', {
-              credentials: 'same-origin', cache: 'no-store',
-              headers:{'Accept':'application/json'}
+            const recovery = await fetch('auth_status.php', {
+              credentials: 'same-origin',
+              cache: 'no-store',
+              headers: {'Accept': 'application/json'}
             });
-            const result = await response.json();
+            const result = await recovery.json();
             if (result.authenticated === true) {
-              pass.value = '';
-              showStatus('Sign-in successful. Opening your account...');
-              go(result.redirect);
+              openDashboard();
               return;
             }
           } catch (_) {}
-          showStatus('Could not confirm your sign-in. Check your connection and try again.');
+          status.textContent = 'Could not confirm your sign-in. Check your connection and try again.';
         } finally {
-          if (timeout) clearTimeout(timeout);
-          if (!moving) {
-            btn.disabled = false;
-            btnText.style.display = '';
-            btnLoading.style.display = 'none';
-          }
+          clearTimeout(timeout);
+        }
+
+        status.hidden = false;
+        setLoading(false);
+      }
+
+      form.addEventListener('submit', function (event) {
+        if (button.disabled) {
+          event.preventDefault();
+          return;
+        }
+
+        rememberUsername();
+        showPassword(false);
+        status.hidden = true;
+        setLoading(true);
+
+        // Android uses the native form submission so its password manager can detect the sign-in.
+        if (useAppRequest) {
+          event.preventDefault();
+          void signInInApp();
         }
       });
 
-      // On browser history restore, re-enable the button.
       window.addEventListener('pageshow', function () {
-        btn.disabled = false;
-        btnText.style.display = '';
-        btnLoading.style.display = 'none';
-        const status = document.getElementById('pgsLoginStatus');
-        if (status) status.hidden = true;
+        setLoading(false);
+        status.hidden = true;
       });
     })();
   </script>
-  <script src="assets/js/pgs-passkeys.js?v=2" defer></script>
 </body>
 </html>

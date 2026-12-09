@@ -117,6 +117,9 @@ $logoUrl = htmlspecialchars($logoUrl, ENT_QUOTES, 'UTF-8');
   <!-- ✅ Premium SaaS UI (RED + BLACK) | Only design -->
   <style>
     :root{--pgs-red:#d91f32;--pgs-red-dark:#aa1023;--pgs-ink:#111827;--pgs-muted:#526074;--pgs-border:#e6eaf0;--pgs-radius:18px}
+    /* Show the dashboard while the theme finishes loading its assets. */
+    #preloader { display: none !important; }
+    #main-wrapper.show { opacity: 1; visibility: visible; }
     .content-body{background:#f5f7fa!important;min-height:100vh}
     .content-body .container-fluid{max-width:1240px;margin:auto;padding:18px 18px 30px}
     .pgs-hero,.pgs-rest-card,.pgs-unit-card.card,.pgs-welcome,.pgs-alert{background:#fff!important;border:1px solid var(--pgs-border)!important;border-radius:var(--pgs-radius)!important;box-shadow:0 5px 20px rgba(16,24,40,.045)!important}
@@ -195,7 +198,7 @@ $logoUrl = htmlspecialchars($logoUrl, ENT_QUOTES, 'UTF-8');
   </div>
 
 
-  <div id="main-wrapper">
+  <div id="main-wrapper" class="show">
     <?php include './admin/include/generic_header.php'; ?>
 
     <div class="deznav">
@@ -371,16 +374,6 @@ $logoUrl = htmlspecialchars($logoUrl, ENT_QUOTES, 'UTF-8');
 
     <?php include './admin/include/gerenic_footer.php'; ?>
     <?php include './admin/include/gerenic_script.php'; ?>
-    <script>
-      // In case a third-party theme script fails, never leave the dashboard blocked.
-      (function () {
-        var loader = document.getElementById('preloader');
-        function dismissLoader() { if (loader) loader.style.display = 'none'; }
-        if (document.readyState === 'complete') dismissLoader();
-        else window.addEventListener('load', dismissLoader, {once:true});
-        setTimeout(dismissLoader, 4500);
-      })();
-    </script>
     <?php if (class_exists('SessionData') && SessionData::getPermission(9)): ?>
     <script>
       window.PGS_CAN_EDIT_REPORT = true;
