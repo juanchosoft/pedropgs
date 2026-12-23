@@ -8,6 +8,8 @@ use Pgs\Core\AppLog;
 use Pgs\Core\Clock;
 use Pgs\Core\Config;
 use Pgs\Core\Db;
+use Pgs\Integrations\Twilio\SmsClient;
+use Pgs\Integrations\Twilio\SmsRetryableException;
 use Pgs\Integrations\WhatsApp\WhatsAppClient;
 use Pgs\Integrations\WhatsApp\WhatsAppRetryableException;
 
@@ -21,15 +23,19 @@ final class OutboxWorker
     private EmailChannel $email;
     /** @var callable|null */
     private $whatsappSender;
+    /** @var callable|null */
+    private $smsSender;
 
     /**
-     * @param callable(string,string,string,array<int,string>):string|null $whatsappSender recipient, template, language, body params
+     * @param callable(string,string,string,array<int,string>,array<int,string>):string|null $whatsappSender recipient, template, language, body params, quick reply payloads by button position
+     * @param callable(string,string):string|null $smsSender recipient, text
      */
-    public function __construct(?\PDO $pdo = null, ?EmailChannel $email = null, ?callable $whatsappSender = null)
+    public function __construct(?\PDO $pdo = null, ?EmailChannel $email = null, ?callable $whatsappSender = null, ?callable $smsSender = null)
     {
         $this->pdo = $pdo ?? Db::pdo();
         $this->email = $email ?? new EmailChannel();
         $this->whatsappSender = $whatsappSender;
+        $this->smsSender = $smsSender;
     }
 
     /**
@@ -95,13 +101,22 @@ final class OutboxWorker
                     $stats['skipped']++;
                     return;
                 }
-                $sender = $this->whatsappSender ?? static fn (string $to, string $template, string $lang, array $params): string => (new WhatsAppClient())->sendTemplate($to, $template, $lang, $params);
+                $sender = $this->whatsappSender ?? static fn (string $to, string $template, string $lang, array $params, array $buttons = []): string => (new WhatsAppClient())->sendTemplate($to, $template, $lang, $params, null, $buttons);
                 $messageId = $sender(
                     (string) $row['recipient'],
                     (string) $row['template'],
                     $row['lang'] === 'es' ? 'es' : 'en_US',
-                    array_map('strval', (array) ($payload['params'] ?? []))
+                    array_map('strval', (array) ($payload['params'] ?? [])),
+                    array_map('strval', (array) ($payload['buttons'] ?? []))
                 );
+            } elseif ($row['channel'] === 'sms') {
+                if (!Config::bool('twilio', 'enabled', false)) {
+                    $this->finish($id, 'skipped', null, 'SMS is disabled', $now);
+                    $stats['skipped']++;
+                    return;
+                }
+                $sender = $this->smsSender ?? static fn (string $to, string $body): string => (new SmsClient())->send($to, $body);
+                $messageId = $sender((string) $row['recipient'], (string) ($payload['text'] ?? ''));
             } else {
                 $messageId = $this->email->send(
                     (string) $row['recipient'],
@@ -113,7 +128,9 @@ final class OutboxWorker
             $this->finish($id, 'sent', $messageId, null, $now);
             $stats['sent']++;
         } catch (\Throwable $e) {
-            $retryable = !($e instanceof \InvalidArgumentException) && (!str_starts_with(get_class($e), 'Pgs\\Integrations\\WhatsApp\\') || $e instanceof WhatsAppRetryableException);
+            $integration = str_starts_with(get_class($e), 'Pgs\\Integrations\\');
+            $retryable = !($e instanceof \InvalidArgumentException)
+                && (!$integration || $e instanceof WhatsAppRetryableException || $e instanceof SmsRetryableException);
             if ($retryable && $attempts < self::MAX_ATTEMPTS) {
                 $delay = self::BACKOFF_MINUTES[min($attempts - 1, count(self::BACKOFF_MINUTES) - 1)];
                 $this->pdo->prepare(

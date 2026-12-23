@@ -21,6 +21,7 @@ use Pgs\Core\Exceptions\RateLimitedException;
 use Pgs\Core\Exceptions\UnauthorizedException;
 use Pgs\Core\Exceptions\ValidationException;
 use Pgs\Core\Json;
+use Pgs\Integrations\WhatsApp\InboundWebhook;
 use Pgs\Core\RateLimiter;
 use Pgs\Requests\RequestService;
 use Pgs\Responders\SettingsRepository;
@@ -66,6 +67,18 @@ final class Kernel
             $result = (new WebhookController())->postCall((string) $req->header('ElevenLabs-Signature'), $req->rawBody());
 
             return Response::raw(200, Json::encode($result), 'application/json; charset=utf-8');
+        });
+
+        // Meta calls the webhook that lives in the Putumayo project. Putumayo routes by phone_number_id and hands the
+        // PGS events to this endpoint, proving itself with the shared secret [whatsapp] forward_secret.
+        $this->router->add('POST', '/webhooks/whatsapp', function (Request $req): Response {
+            if (!InboundWebhook::authorized($req->header('X-Pgs-Forward-Secret'), $req->header('X-Hub-Signature-256'), $req->rawBody())) {
+                return Response::error(401, 'unauthorized', 'Invalid or missing credentials');
+            }
+            $payload = json_decode($req->rawBody(), true);
+            $result = is_array($payload) ? (new InboundWebhook())->process($payload) : ['ignored' => 1];
+
+            return Response::ok($result);
         });
 
         $this->router->add('GET', '/ack', fn (Request $req): Response => $this->limited($req, fn () => $this->ackPage($req)));

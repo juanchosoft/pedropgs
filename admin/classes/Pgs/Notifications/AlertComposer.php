@@ -67,17 +67,57 @@ final class AlertComposer
     }
 
     /**
+     * Variables of the pgs_maintenance_notice template: name, work order, community, location, description.
+     *
      * @param array<string,mixed> $request
      * @return list<string>
      */
-    public static function whatsappParams(array $request): array
+    public static function whatsappParams(array $request, string $recipientName = ''): array
     {
+        $community = self::property($request);
+        $location = trim((string) ($request['property_text'] ?? ''));
+        $description = trim((string) $request['summary']);
+        if (!empty($request['details'])) {
+            $description .= '. ' . trim((string) $request['details']);
+        }
+        if (($request['priority'] ?? '') === 'urgent') {
+            $description = 'URGENT - ' . $description;
+        }
+
         return [
+            $recipientName !== '' ? $recipientName : 'Team',
             (string) $request['code'],
-            self::property($request),
-            mb_substr((string) $request['summary'], 0, 120),
-            strtoupper((string) $request['priority']),
+            $community,
+            $location !== '' && $location !== $community ? $location : 'See the PGS Centrum app',
+            mb_substr($description, 0, 600),
         ];
+    }
+
+    /**
+     * Plain text for the SMS notice sent to the main lines when a caller registers a request.
+     *
+     * @param array<string,mixed> $request
+     */
+    public static function sms(array $request): string
+    {
+        $urgent = ($request['priority'] ?? '') === 'urgent';
+        $lines = [
+            'PGS Centrum' . ($urgent ? ' URGENT' : '') . ' request ' . $request['code'],
+            'Property: ' . self::property($request),
+            'Need: ' . mb_substr(trim((string) $request['summary']), 0, 160),
+        ];
+        if (!empty($request['details'])) {
+            $lines[] = 'Details: ' . mb_substr(trim((string) preg_replace('/\s+/', ' ', (string) $request['details'])), 0, 200);
+        }
+        $caller = trim((string) ($request['caller_name'] ?? ''));
+        $phone = trim((string) ($request['caller_e164'] ?? ''));
+        if ($caller !== '' || $phone !== '') {
+            $lines[] = 'Caller: ' . trim($caller . ' ' . $phone);
+        }
+        $lines[] = 'Priority: ' . strtoupper((string) $request['priority']);
+        $lines[] = 'Received: ' . self::localTime((string) $request['received_at']);
+
+        return implode("\n", $lines);
     }
 
     /**

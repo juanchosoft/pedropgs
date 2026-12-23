@@ -2577,6 +2577,33 @@ class Util
         return 6000;
     }
 
+    /**
+     * Copia una foto de la cámara a la carpeta de /ap (apnew -> ap) para que todo quede en un solo lugar.
+     * No hace nada si no existe esa carpeta o si el código ya corre dentro de /ap. Nunca lanza errores.
+     */
+    public static function replicarFotoCamara($rutaOrigen)
+    {
+        try {
+            $destino = dirname(__DIR__, 3) . '/ap/admin/js/camara/foto';
+            if (!is_file($rutaOrigen) || !is_dir($destino) || !is_writable($destino)) {
+                return false;
+            }
+            if (realpath($destino) === realpath(dirname($rutaOrigen))) {
+                return true;
+            }
+            $copia = $destino . '/' . basename($rutaOrigen);
+            if (!@copy($rutaOrigen, $copia)) {
+                error_log('PGS replica de foto: no se pudo copiar ' . basename($rutaOrigen));
+                return false;
+            }
+            @chmod($copia, 0644);
+            return true;
+        } catch (Throwable $e) {
+            error_log('PGS replica de foto: ' . $e->getMessage());
+            return false;
+        }
+    }
+
     public static function rutaFotosCamara()
     {
         return "admin/js/camara/foto/";

@@ -98,6 +98,7 @@ final class WhatsAppClient
      * @param string $lang Language code ('es' or 'en_US')
      * @param list<string> $bodyParams Ordered text parameters
      * @param array{id?: string, filename?: string}|null $documentHeader Document header info
+     * @param array<int,string> $buttonPayloads Quick reply payloads keyed by the button position in the template
      * @return string Message WAMID (e.g. 'wamid.HBg...')
      */
     public function sendTemplate(
@@ -105,7 +106,8 @@ final class WhatsAppClient
         string $template,
         string $lang,
         array $bodyParams,
-        ?array $documentHeader = null
+        ?array $documentHeader = null,
+        array $buttonPayloads = []
     ): string {
         if ($this->accessToken === '' || $this->phoneNumberId === '') {
             throw new WhatsAppAuthException("WhatsApp credentials not configured");
@@ -114,6 +116,11 @@ final class WhatsAppClient
         $cleanTo = preg_replace('/\D/', '', $toE164);
         if ($cleanTo === '') {
             throw new WhatsAppRecipientException("Invalid recipient phone: {$toE164}");
+        }
+
+        $catalogued = TemplateCatalog::has($template);
+        if ($catalogued) {
+            $bodyParams = TemplateCatalog::prepareParams($template, array_values($bodyParams));
         }
 
         $components = [];
@@ -149,7 +156,17 @@ final class WhatsAppClient
             ];
         }
 
-        $langCode = ($lang === 'en' || $lang === 'en_US') ? 'en_US' : 'es';
+        foreach ($buttonPayloads as $index => $payload) {
+            $components[] = [
+                'type' => 'button',
+                'sub_type' => 'quick_reply',
+                'index' => (string) $index,
+                'parameters' => [['type' => 'payload', 'payload' => (string) $payload]],
+            ];
+        }
+
+        // Catalogued templates are registered in Meta as "en"; sending en_US would fail with error 132001.
+        $langCode = $catalogued ? TemplateCatalog::LANGUAGE : (($lang === 'en' || $lang === 'en_US') ? 'en_US' : 'es');
 
         $payload = [
             'messaging_product' => 'whatsapp',
@@ -173,6 +190,38 @@ final class WhatsAppClient
             $wamid = $data['messages'][0]['id'] ?? null;
             if (!$wamid) {
                 throw new WhatsAppException("Missing message id in Meta response: {$body}", $response->getStatusCode());
+            }
+
+            return (string) $wamid;
+        } catch (\Throwable $e) {
+            $this->handleException($e);
+            throw $e;
+        }
+    }
+
+    /**
+     * Free-text reply. Meta only allows it within 24 hours after the person last wrote to us
+     * (for example right after they tapped a template button).
+     *
+     * @return string Message WAMID
+     */
+    public function sendText(string $toE164, string $body): string
+    {
+        if ($this->accessToken === '' || $this->phoneNumberId === '') {
+            throw new WhatsAppAuthException('WhatsApp credentials not configured');
+        }
+        $cleanTo = preg_replace('/\D/', '', $toE164);
+        if ($cleanTo === '') {
+            throw new WhatsAppRecipientException("Invalid recipient phone: {$toE164}");
+        }
+        try {
+            $response = $this->http->request('POST', $this->baseUrl . '/messages', [
+                'json' => ['messaging_product' => 'whatsapp', 'to' => $cleanTo, 'type' => 'text', 'text' => ['preview_url' => false, 'body' => mb_substr($body, 0, 1000)]],
+            ]);
+            $data = Json::decode((string) $response->getBody());
+            $wamid = $data['messages'][0]['id'] ?? null;
+            if (!$wamid) {
+                throw new WhatsAppException('Missing message id in Meta response', $response->getStatusCode());
             }
 
             return (string) $wamid;

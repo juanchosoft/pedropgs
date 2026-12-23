@@ -105,8 +105,10 @@ class EntradaSalida
 
         $fecha = date('Y-m-d H:i:s');
         $coords = $rqst['coords'] ?? '';
+        $coordsFromIp = false;
         if (empty($coords) || $coords === '0,0') {
             $coords = self::getCoordsByIP();
+            $coordsFromIp = true;
         }
         $today = date('Y-m-d');
         $ip = Util::get_real_ipaddress();
@@ -187,6 +189,8 @@ class EntradaSalida
                     'cc' => $cc,
                     'datetime' => $fecha,
                     'ip' => $ip,
+                    'coords' => (string) $coords,
+                    'coords_from_ip' => $coordsFromIp,
                 ]);
 
                 if (!$mailResult['sent']) {
@@ -250,6 +254,7 @@ class EntradaSalida
             'user_name' => $userName,
             'cc' => $cc,
             'ip' => $ip,
+            'location_row' => self::locationRow((string) ($data['coords'] ?? ''), !empty($data['coords_from_ip'])),
         ]);
         if ($html === null) {
             return ['sent' => false, 'error' => 'Email template not found'];
@@ -278,6 +283,29 @@ class EntradaSalida
         } catch (\Throwable $e) {
             return ['sent' => false, 'error' => $e->getMessage()];
         }
+    }
+
+    /**
+     * Fila HTML con enlace a Google Maps; vacía si las coordenadas no son válidas.
+     */
+    private static function locationRow(string $coords, bool $approximate): string
+    {
+        if (!preg_match('/^\s*(-?\d{1,3}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$/', $coords, $m)) {
+            return '';
+        }
+        $lat = (float) $m[1];
+        $lng = (float) $m[2];
+        if (abs($lat) > 90 || abs($lng) > 180 || ($lat === 0.0 && $lng === 0.0)) {
+            return '';
+        }
+        $url = 'https://www.google.com/maps?q=' . rtrim(rtrim(sprintf('%.6f', $lat), '0'), '.') . ',' . rtrim(rtrim(sprintf('%.6f', $lng), '0'), '.');
+        $label = $approximate ? 'Open in Google Maps (approximate, by IP)' : 'Open in Google Maps';
+
+        return '<tr>'
+            . '<td style="padding:10px 0;border-bottom:1px solid #eef2f7;color:#64748b;">Location</td>'
+            . '<td style="padding:10px 0;border-bottom:1px solid #eef2f7;font-weight:700;">'
+            . '<a href="' . htmlspecialchars($url, ENT_QUOTES, 'UTF-8') . '" style="color:#E10600;text-decoration:underline;">'
+            . htmlspecialchars($label, ENT_QUOTES, 'UTF-8') . '</a></td></tr>';
     }
 
     /**

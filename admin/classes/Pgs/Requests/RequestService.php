@@ -11,6 +11,7 @@ use Pgs\Core\Sequence;
 use Pgs\Core\SignedLinks;
 use Pgs\Core\Exceptions\NotFoundException;
 use Pgs\Core\Exceptions\ValidationException;
+use Pgs\Integrations\WhatsApp\TemplateCatalog;
 use Pgs\Notifications\AlertComposer;
 use Pgs\Notifications\Flusher;
 use Pgs\Notifications\OutboxRepository;
@@ -337,6 +338,30 @@ final class RequestService
             }
         }
         $this->enqueueFor($request, 'new', $recipients, "req:{$id}:a0", $now);
+        $this->enqueueSmsNotice($request, $now);
+    }
+
+    /**
+     * Texts the main lines (twilio.notify_numbers) when a request arrives from a phone call.
+     *
+     * @param array<string,mixed> $request
+     */
+    private function enqueueSmsNotice(array $request, \DateTimeImmutable $now): void
+    {
+        if (($request['origin'] ?? '') !== 'phone' || !Config::bool('twilio', 'enabled', false)) {
+            return;
+        }
+        $text = AlertComposer::sms($request);
+        $queued = false;
+        foreach (preg_split('/[\s,;]+/', (string) Config::get('twilio', 'notify_numbers', ''), -1, PREG_SPLIT_NO_EMPTY) ?: [] as $number) {
+            if (!preg_match('/^\+[1-9]\d{7,14}$/', $number)) {
+                continue;
+            }
+            $queued = $this->outbox->enqueue('sms', $number, 'request_sms', 'en', ['text' => $text], (int) $request['id'], "req:{$request['id']}:sms:{$number}", $now) !== null || $queued;
+        }
+        if ($queued) {
+            Flusher::request();
+        }
     }
 
     /**
@@ -358,13 +383,13 @@ final class RequestService
 
     /**
      * @param list<array<string,mixed>> $responders
-     * @return list<array{email:?string,phone:?string,lang:string}>
+     * @return list<array{email:?string,phone:?string,lang:string,name?:string}>
      */
     public function recipientsFor(array $responders): array
     {
         $out = [];
         foreach ($responders as $r) {
-            $out[] = ['email' => $r['email'] !== null ? (string) $r['email'] : null, 'phone' => $r['phone_e164'] !== null ? (string) $r['phone_e164'] : null, 'lang' => 'en'];
+            $out[] = ['email' => $r['email'] !== null ? (string) $r['email'] : null, 'phone' => $r['phone_e164'] !== null ? (string) $r['phone_e164'] : null, 'lang' => 'en', 'name' => (string) ($r['name'] ?? '')];
         }
 
         return $out;
@@ -387,7 +412,19 @@ final class RequestService
                 $queued += $this->outbox->enqueue('email', (string) $to['email'], 'request_' . $kind, $to['lang'], $mail, (int) $request['id'], $dedupePrefix . ':e:' . strtolower((string) $to['email']), $now) !== null ? 1 : 0;
             }
             if ($whatsapp && !empty($to['phone'])) {
-                $queued += $this->outbox->enqueue('whatsapp', (string) $to['phone'], 'pgs_new_request', $to['lang'], ['params' => AlertComposer::whatsappParams($request)], (int) $request['id'], $dedupePrefix . ':w:' . $to['phone'], $now) !== null ? 1 : 0;
+                $queued += $this->outbox->enqueue(
+                    'whatsapp',
+                    (string) $to['phone'],
+                    'pgs_maintenance_notice',
+                    $to['lang'],
+                    [
+                        'params' => AlertComposer::whatsappParams($request, (string) ($to['name'] ?? '')),
+                        'buttons' => TemplateCatalog::buttonPayloads('pgs_maintenance_notice', 'req:' . $request['id']),
+                    ],
+                    (int) $request['id'],
+                    $dedupePrefix . ':w:' . $to['phone'],
+                    $now
+                ) !== null ? 1 : 0;
             }
         }
         if ($queued > 0) {

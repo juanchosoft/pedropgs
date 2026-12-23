@@ -133,6 +133,7 @@ try {
         ':tbl_usuario_id' => $userId,
     ]);
     if (!$saved) throw new RuntimeException('Insert failed');
+    if ($imagePath !== null) Util::replicarFotoCamara($imagePath);
     pgsReply(true, 'Information saved correctly', 200, (int)$pdo->lastInsertId());
 } catch (Throwable $e) {
     if ($imagePath !== null && is_file($imagePath)) @unlink($imagePath);

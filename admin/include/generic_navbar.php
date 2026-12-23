@@ -1082,6 +1082,22 @@
       </li>
    <?php endif; ?>
 
+   <li>
+      <a class="has-arrow ai-icon" href="javascript:void(0)" aria-expanded="false">
+         <i class="fa fa-users"></i>
+         <span class="nav-text">Team &amp; Notices</span>
+      </a>
+      <ul aria-expanded="false">
+         <li><a href="./team.php#Leave">Time Off</a></li>
+         <li><a href="./team.php#Mat">Tools &amp; Materials</a></li>
+         <?php if (SessionData::superAdministrador() || SessionData::getUserType() === 'Administrador'): ?>
+         <li><a href="./team.php#Ann">Announcements</a></li>
+         <li><a href="./team.php#Ntc">Customer Notices</a></li>
+         <li><a href="./team.php#Log">Message History</a></li>
+         <?php endif; ?>
+      </ul>
+   </li>
+
    <?php if ($canRequests || $canVoiceSettings): ?>
       <?php require_once __DIR__ . '/../bootstrap_pgs.php'; ?>
       <li>

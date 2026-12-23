@@ -145,6 +145,7 @@ try {
     $update->execute([':photo' => $name, ':state' => 'pendiente', ':id' => $id]);
     $pdo->commit();
     $committed = true;
+    Util::replicarFotoCamara($filePath);
     afterReply(true, 'After photo saved successfully.');
 } catch (Throwable $exception) {
     if ($pdo instanceof PDO && $pdo->inTransaction()) $pdo->rollBack();

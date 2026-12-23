@@ -625,6 +625,14 @@ class Usuario
 
             $usuarioId = $pdo->lastInsertId();
 
+            // Bienvenida por WhatsApp (plantilla _pgs_welcome). Nunca debe impedir crear el usuario.
+            try {
+                require_once __DIR__ . '/../bootstrap_pgs.php';
+                \Pgs\Modules\WelcomeService::forEmployeeCc((int) $employee_id);
+            } catch (\Throwable $welcomeError) {
+                error_log('PGS welcome: ' . $welcomeError->getMessage());
+            }
+
             /*
              * Sincroniza la tabla pivote de unidades asignadas.
              */

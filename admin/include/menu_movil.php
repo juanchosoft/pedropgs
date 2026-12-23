@@ -461,6 +461,14 @@
       </li>
       <?php endif; ?>
 
+      <li class="menu-item">
+        <a href="./team.php">
+          <div class="icon-box"><i class="fa fa-users"></i></div>
+          <div class="menu-label-movil">Team</div>
+          <small>Time off &amp; materials</small>
+        </a>
+      </li>
+
       <?php if ($canRequests || $canVoiceSettings): ?>
       <li class="menu-item">
         <a href="javascript:void(0)" onclick="abrirModal('REQUESTS')">

@@ -41,6 +41,14 @@ final class TickJob
                 'escalation' => (new EscalationService($pdo))->tick($now),
                 'outbox' => (new OutboxWorker($pdo))->process(50, $now),
             ];
+            try {
+                $report = (new \Pgs\Modules\MaterialService($pdo))->dailyReportIfDue($now, $settings);
+                if ($report !== null) {
+                    $summary['material_report'] = $report;
+                }
+            } catch (\Throwable $e) {
+                AppLog::error('cron', $e, ['job' => 'material_report']);
+            }
 
             $local = $now->setTimezone(Clock::businessTz());
             if ($local->format('G') === '3' && $settings->get('retention.last_run', '') !== $local->format('Y-m-d')) {
